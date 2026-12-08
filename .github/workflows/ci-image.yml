@@ -1,9 +1,10 @@
 name: ci-image
 
-# Builds the Linux CI container image (ci/Containerfile: Fedora 44 + O3DE SDK)
-# and pushes it to this repo's GitHub Container Registry. Runs entirely on
+# Builds the Linux CI container images (ci/Containerfile: Fedora 44 + O3DE SDK),
+# one per supported O3DE release, and pushes them to this repo's GitHub Container
+# Registry, tagged by release (ci-fedora:26.05, ci-fedora:26.10). Runs entirely on
 # GitHub-hosted runners, so no local hardware is involved. The build-test Linux
-# leg consumes the published image as a `container:`.
+# leg consumes a published image as a `container:`.
 #
 # Triggers: a manual dispatch, or a push to main that touches the image
 # definition. It does NOT run on pull_request, so a fork cannot push an image.
@@ -26,7 +27,17 @@ env:
 
 jobs:
   build-and-push:
+    name: build and push (O3DE ${{ matrix.o3de }})
     runs-on: ubuntu-latest
+    strategy:
+      # One release failing to build must not stop the other from publishing.
+      fail-fast: false
+      matrix:
+        include:
+          - o3de: "26.05"
+            package: o3de2605
+          - o3de: "26.10"
+            package: o3de2610
     steps:
       - uses: actions/checkout@v6
 
@@ -43,7 +54,12 @@ jobs:
           context: ci
           file: ci/Containerfile
           push: true
-          # `latest` for the leg to consume; the commit SHA for traceability.
+          build-args: |
+            O3DE_PACKAGE=${{ matrix.package }}
+            O3DE_VERSION=${{ matrix.o3de }}.0
+          # The release tag for build-test to consume; release plus commit SHA for
+          # traceability. `latest` is deliberately not pushed: a rebuild must not
+          # replace the image an existing workflow is already using.
           tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:${{ matrix.o3de }}
+            ${{ env.IMAGE }}:${{ matrix.o3de }}-${{ github.sha }}

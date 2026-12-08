@@ -1,8 +1,9 @@
-# Diorama Linux CI image: Fedora 44 + the O3DE 26.05 SDK, for use as a
-# `container:` in the build-test workflow on GitHub-hosted runners.
+# Diorama Linux CI image: Fedora 44 + one O3DE SDK, for use as a `container:` in
+# the build-test workflow on GitHub-hosted runners. The build args below pick the
+# SDK; ci-image.yml builds one image per supported O3DE release.
 #
-# Why Fedora 44 and not a stock Ubuntu runner: the O3DE 26.05 SDK is a Fedora 44
-# RPM (o3de2605.fc44). It needs glibc 2.43 and links Fedora system 3rdParty
+# Why Fedora 44 and not a stock Ubuntu runner: the O3DE SDK is a Fedora 44
+# RPM (o3de2605 / o3de2610). It needs glibc 2.43 and links Fedora system 3rdParty
 # libs, so an Ubuntu/UBI base (glibc 2.35/2.34) cannot even load AzTestRunner.
 # We install the SDK and all of its deps from the same COPRs the SDK was built
 # against, so versions match exactly.
@@ -13,28 +14,40 @@
 # runtime, so this image only needs git (for checkout) plus the build toolchain.
 FROM registry.fedoraproject.org/fedora:44
 
-# O3DE 26.05 SDK + its exact fc44 deps, plus the gem build toolchain.
+# COPR package name and the matching /opt/O3DE/<version> install directory.
+ARG O3DE_PACKAGE=o3de2605
+ARG O3DE_VERSION=26.05.0
+
+# O3DE SDK + its exact fc44 deps, plus the gem build toolchain.
 # git/git-lfs are needed by actions/checkout running inside the container.
+# The -devel package is listed explicitly because the SDK only recommends it, and
+# dnf silently skips a recommended package when adding it would mean upgrading a
+# package in the base image. sqlite-devel is listed too because o3de2605-devel does
+# not require it. CMake cannot configure the gem without sqlite3.h.
+# qt6-qtbase-gui is listed because o3de2610 advertises its bundled Qt as system
+# libraries: without it, dnf installs the whole 26.10 engine into the 26.05 image
+# to satisfy cmake-gui. The final check fails the build if another engine gets in.
 RUN dnf -y install dnf-plugins-core \
  && dnf -y copr enable hellaenergy/o3de \
  && dnf -y copr enable hellaenergy/o3de-dependencies \
- && dnf -y install o3de2605 \
+ && dnf -y install "${O3DE_PACKAGE}" "${O3DE_PACKAGE}-devel" \
         gcc gcc-c++ clang lld cmake ninja-build git git-lfs \
         python3 python3-pip \
-        krb5-libs zlib libicu openssl-libs lttng-ust \
+        sqlite-devel qt6-qtbase-gui krb5-libs zlib libicu openssl-libs lttng-ust \
         tar gzip findutils which procps-ng \
- && dnf clean all
+ && dnf clean all \
+ && test "$(ls /opt/O3DE)" = "${O3DE_VERSION}"
 
 # The RPM SDK ships without its Python runtime configured; o3de.sh aborts with
 # "Python has not been downloaded/configured yet" until get_python.sh fetches it.
-RUN /opt/O3DE/26.05.0/python/get_python.sh
+RUN "/opt/O3DE/${O3DE_VERSION}/python/get_python.sh"
 
 # A host project to build the gem through. ci_build_test.sh enables the gem on
 # this project so its targets (Diorama, Diorama.Editor, Diorama.Tests) are
 # generated at configure. Baking the project in keeps the CI step deterministic
 # with no host files.
-RUN /opt/O3DE/26.05.0/scripts/o3de.sh create-project \
+RUN "/opt/O3DE/${O3DE_VERSION}/scripts/o3de.sh" create-project \
         --project-path /opt/diorama-host --project-name DioramaHost \
         --template-name MinimalProject \
- || /opt/O3DE/26.05.0/scripts/o3de.sh create-project \
+ || "/opt/O3DE/${O3DE_VERSION}/scripts/o3de.sh" create-project \
         --project-path /opt/diorama-host --project-name DioramaHost
